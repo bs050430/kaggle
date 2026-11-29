@@ -1,7 +1,7 @@
 import xarray as xr
 import numpy as np
 from pathlib import Path
-from .preprocessing_utils import upsample_forcing_to_daily, log_transform
+from .preprocessing_utils import upsample_forcing_to_daily, log_transform, compute_climatology
 import logging
 import json
 
@@ -49,7 +49,7 @@ LOG_TRANSFORM_INFO =  {
             "epsilon": 1e-06
         }
 }
-def preprocess_train(ds, preprocessing_path : Path,scaling_params_path : Path = None, load_into_memory : bool = True): 
+def preprocess_train(ds, preprocessing_path : Path,scaling_params_path : Path = None, load_into_memory : bool = True, stationarization_mode : str = 'monthly'): 
     """
     preprocess the training dataset
     
@@ -85,8 +85,8 @@ def preprocess_train(ds, preprocessing_path : Path,scaling_params_path : Path = 
         forcing_vars = FORCING_VARIABLES
         log_transform_info = LOG_TRANSFORM_INFO
         scaling_params_path = preprocessing_path / f'scaling_parameters_{version}.json'   
-        
-    logger.info(f"Before stationarization: {sorted(list(X.data_Vars))}")
+    
+    logger.info(f"Before stationarization: {sorted(list(X.data_vars))}")
 
     if load_into_memory:
         X.load()
@@ -112,4 +112,49 @@ def preprocess_train(ds, preprocessing_path : Path,scaling_params_path : Path = 
     logger.info(f"Separating positive/ negative/ zero values for Aerosol variables: {AEROSOL_VARS}")
 #log transformation을 했을 때, log(x + epsilon)에서 x + epsilon이 음수가 되는 것을 막기 위해 음수와 양수를 구분한 것으로 보임
 # https://gemini.google.com/app/40275cde6ed467bd?hl=ko&pli=1 한 번 읽어보기
+    for var in AEROSOL_VARS:
+        X_transformed[f'{var}_positive'] = X_transformed.where(X_transformed[var] > 0 , 0)
+        X_transformed[f'{var}_negative'] = X_transformed.where(X_transformed[var] < 0 , 0)
+        X_transformed[f'{var}_zero'] = (X_transformed == 0).astype(np.float32)
+        X_transformed = X_transformed.drop_vars(var)  # Remove the original variable after creating the new ones
 
+    
+    climatology_path = preprocessing_path / f'climatology_full.nc'
+
+    if climatology_path.exists():
+        logger.info(f"loading climatology from {climatology_path}")
+        climatology = xr.open_dataset(climatology_path).load()
+    else:
+        logger.info(f"Climatology file not found at {climatology_path}")
+        climatology_path.mkdir(parents=True, exist_ok=True)
+
+        if 'forcing_scenario' in ds_hist.dims:
+            logger.warning(f"'forcing_scenario' dimension found in ds_hist I will drop it")
+            ds_hist = ds.isel(forcing_scenario = 0, drop=True)
+
+        available_log_vars = [var for var in LOG_TRANSFORM_INFO]
+        
+        for var in available_log_vars:
+            ds_hist = log_transform(ds_hist, var, epsilon=LOG_TRANSFORM_INFO[var]['epsilon'])
+
+        if stationarization_mode != 'none':
+            target_climatology = compute_climatology(ds_hist[target_vars], method = stationarization_mode)
+            climatologies = [target_climatology]
+
+            focing_climatology = compute_climatology(ds_hist[forcing_vars], method = stationarization_mode)
+            climatologies.append(focing_climatology)
+
+            climatology = xr.merge(climatologies)
+            logger.info(f"Saving climatology to {climatology_path}")
+            climatology.to_netcdf(climatology_path)
+    
+        else:
+            climatology = xr.Dataset()
+
+    del ds, ds_hist
+
+    if stationarization_mode != 'none':
+        if 'monthly' in stationarization_mode:
+            logger.info("precomputing interpolation for monthly to daily for all forcing_scenario values")
+            
+    

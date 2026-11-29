@@ -48,3 +48,36 @@ def log_transform(X_transformed, var, epsilon = 1e-06, reverse = False):
         logger.info(f"Inverse log-transformed {var} with epsilon={epsilon}")
     
     return data_transformed
+
+def compute_climatology(ds, method = 'monthly'):
+    if method == 'monthly':
+        logger.info("computing monthly climatology")
+        climatology_mean = ds.groupby('time.month').mean('time')
+        climatology_std = ds.groupby('time.month').std('time')
+        climatology_mean = climatology_mean.fillna(0)
+        climatology_std = climatology_std.fillna(1)
+
+        climatology_std = climatology_std.where(climatology_std != 0, 1)
+
+        climatology = xr.concat([climatology_mean.expand_dims('stat'), climatology_std.expand_dims('stat')], dim='stat').assign_coords(stat = ['mean', 'std'])
+
+    elif method == 'daily':
+        logger.info("computing daily climatology")
+        climatology_mean = ds.groupby('time.dayofyear').mean('time')
+        climatology_std = ds.groupby('time.dayofyear').std('time')
+        climatology_mean = climatology_mean.fillna(0)
+        climatology_std = climatology_std.fillna(1)
+
+        climatology_std = climatology_std.where(climatology_std != 0, 1)
+
+        climatology = xr.concat([climatology_mean.expand_dims('stat'), climatology_std.expand_dims('stat')], dim='stat').assign_coords(stat = ['mean', 'std'])
+
+        return climatology
+
+    else:
+         raise ValueError(f"Unsupported climatology method: {method}")
+
+    return climatology
+
+
+    
