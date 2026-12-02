@@ -1,7 +1,7 @@
 import xarray as xr
 import numpy as np
 from pathlib import Path
-from .preprocessing_utils import upsample_forcing_to_daily, log_transform, compute_climatology
+from .preprocessing_utils import upsample_forcing_to_daily, log_transform, compute_climatology, monthly_climatology_to_daily
 import logging
 import json
 
@@ -156,5 +156,8 @@ def preprocess_train(ds, preprocessing_path : Path,scaling_params_path : Path = 
     if stationarization_mode != 'none':
         if 'monthly' in stationarization_mode:
             logger.info("precomputing interpolation for monthly to daily for all forcing_scenario values")
+            climatology = monthly_climatology_to_daily(climatology, X_transformed.time)
+
+            logger.info(f"De-stationarizing the X_transformed, using {stationarization_mode}")
             
-    
+                    

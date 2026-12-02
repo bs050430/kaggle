@@ -49,6 +49,23 @@ def log_transform(X_transformed, var, epsilon = 1e-06, reverse = False):
     
     return data_transformed
 
+def monthly_climatology_to_daily(climatology: xr.Dataset, time: xr.DataArray) -> xr.Dataset:
+    """Interpolate monthly climatology onto daily time axis. Extracted to avoid redundant computation."""
+    climatology_mean = climatology.sel(stat='mean')
+    month_13 = climatology_mean.sel(month=1).assign_coords(month=13)
+    month_0 = climatology_mean.sel(month=12).assign_coords(month=0)
+    climatology_padded = xr.concat([month_0, climatology_mean, month_13], dim='month')
+
+    dayofyear = time.dt.dayofyear
+    days_in_each_year = time.groupby("time.year").map(lambda arr: arr.dt.dayofyear.max())
+    days_in_year = days_in_each_year.sel(year=time.dt.year).reset_coords(drop=True)
+    target_month_coord = (dayofyear - 1) / (days_in_year - 1) * 11 + 1
+
+    clim_interp_padded = climatology_padded.interp(month=target_month_coord, method='cubic')
+    
+    return clim_interp_padded
+
+
 def compute_climatology(ds, method = 'monthly'):
     if method == 'monthly':
         logger.info("computing monthly climatology")
@@ -79,5 +96,31 @@ def compute_climatology(ds, method = 'monthly'):
 
     return climatology
 
+def _sationarize_single_scenario(_single_scenario_data, climatology, reverse = False, stationarization_mode = 'monthly'):
+     "De-stastionarize of stationarize given single scenario data"
+    "climatology는 기본 time lat lon의 기존 features에 기존 features의 mean이 담겨 있고 stat 라는 feature에 std가 담겨 있다. 따라서 stat를 drop하고 빼면 됨"
 
+def stationarize(data, climatology, reverse = False, stationarization_mode = 'monthly'):
+    
+    if 'forcing_scenario' in climatology.dims:
+             climatology = climatology.isel(forcing_scenario = 0, drop = True)
+    
+    common_vars = [var for var in data.data_vars if var in climatology.data_vars]
+    data_to_stationarize = data[common_vars]
+    data_to_keep = data.drop_vars(common_vars)
+    
+    logger.info("variables to be stationarized: %s", common_vars)
+    logger.info("variables to be kept as is: %s", list(data_to_keep.data_vars))
+
+    if  'forcing_scenario' in data.dims:
+        scenario_results = []
+        pecomputed_daily = None
+        for scenario in data.forcing_scenario.values:
+             single_scenario_data = data_to_stationarize.sel(forcing_scenario=scenario)
+             scenario_data = _sationarize_single_scenario(single_scenario_data, climatology, reverse = reverse, stationarization_mode = stationarization_mode)
+         
+
+    
+
+     
     
