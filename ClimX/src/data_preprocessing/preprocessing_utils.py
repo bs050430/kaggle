@@ -96,10 +96,37 @@ def compute_climatology(ds, method = 'monthly'):
 
     return climatology
 
-def _sationarize_single_scenario(_single_scenario_data, climatology, reverse = False, stationarization_mode = 'monthly'):
-     "De-stastionarize of stationarize given single scenario data"
-    "climatology는 기본 time lat lon의 기존 features에 기존 features의 mean이 담겨 있고 stat 라는 feature에 std가 담겨 있다. 따라서 stat를 drop하고 빼면 됨"
+def _stationarize_single_scenario(data, climatology, reverse=False, stationarization_mode='monthly', daily_climatology=None):
+    """Helper function to de-stationarize or re-stationarize a single scenario."""
+    if 'monthly' in  stationarization_mode:
+        
 
+        '''if 'month' not in climatology.dims:
+            raise ValueError("Stationarization mode is 'monthly' but climatology lacks 'month' dimension.")
+    
+        if daily_climatology is None:
+            logger.info("Monthly climatology detected. Interpolating to daily resolution...")
+            daily_climatology = _monthly_climatology_to_daily(climatology, data.time)'''
+    
+        if not reverse:
+            processed_data = data - climatology.drop_vars(['month', 'stat'], errors='ignore')
+        else:
+            processed_data = data + climatology.drop_vars(['month', 'stat'], errors='ignore')
+            
+    elif stationarization_mode == 'daily':
+        if 'dayofyear' not in climatology.dims:
+            raise ValueError("Stationarization mode is 'daily' but climatology lacks 'dayofyear' dimension.")
+        logger.info("Daily climatology detected.")
+        climatology_mean = climatology.sel(stat='mean').drop_vars('stat')
+        if not reverse:
+            processed_data = data.groupby('time.dayofyear') - climatology_mean
+        else:
+            processed_data = data.groupby('time.dayofyear') + climatology_mean
+    else:
+        raise ValueError(f"Unsupported stationarization_mode: '{stationarization_mode}'")
+    
+    return processed_data.drop_vars('dayofyear', errors='ignore')
+         
 def stationarize(data, climatology, reverse = False, stationarization_mode = 'monthly'):
     
     if 'forcing_scenario' in climatology.dims:
@@ -116,11 +143,56 @@ def stationarize(data, climatology, reverse = False, stationarization_mode = 'mo
         scenario_results = []
         pecomputed_daily = None
         for scenario in data.forcing_scenario.values:
-             single_scenario_data = data_to_stationarize.sel(forcing_scenario=scenario)
-             scenario_data = _sationarize_single_scenario(single_scenario_data, climatology, reverse = reverse, stationarization_mode = stationarization_mode)
-         
+            single_scenario_data = data_to_stationarize.sel(forcing_scenario=scenario)
+            scenario_data = _stationarize_single_scenario(single_scenario_data, climatology, reverse = reverse, stationarization_mode = stationarization_mode)
 
-    
 
-     
+def compute_scaling_params(all_data, target_vars, forcing_vars):
+
+    all_vars = target_vars + forcing_vars
+    ds_subset = all_data[all_vars]
+    scaling_params = {}
+
+    means = ds_subset.mean(skipna = True)
+    std = ds_subset.std(skipna = True)
+
+    scaling_params = {}
+
+    for var in all_vars:
+        mean_val = means[var].item()
+        std_val = std[var].item()
+
+        scaling_params[var] = {'mean': mean_val, 'std': std_val}
+
+    return scaling_params
+        
+
+def scale_variables(data, scaling_params_config, reverse=False):
+    """
+    Scale or unscale variables using global scaling parameters.
+    """
+    data_scaled = data.copy()
+    for var, params in scaling_params_config.items():
+        if var in data_scaled:
+            if params['method'] == 'standardize':
+                if 'mean' not in params or 'std' not in params:
+                    logger.warning(f"Scaling parameters (mean/std) for '{var}' not found. Skipping scaling.")
+                    continue
+                
+                mean = params['mean']
+                std = params['std']
+
+                if not reverse:
+                    # Handle division by zero: where std is 0, the standardized value should be 0.
+                    if std > 0:
+                        data_scaled[var] = (data_scaled[var] - mean) / std
+                    else:
+                        data_scaled[var] = data_scaled[var] - mean
+                    logger.info(f"Scaled {var} using standardize method")
+                else:
+                    data_scaled[var] = data_scaled[var] * std + mean
+                    logger.info(f"Unscaled {var} using standardize method")
+            else:
+                logger.error(f"Unsupported scaling method: {params['method']}")
+    return data_scaled
     
